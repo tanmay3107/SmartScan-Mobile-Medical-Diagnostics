@@ -1,1 +1,1 @@
-# SmartScan---Mobile-Medical-Diagnostics
+# SmartScan-Mobile-Medical-Diagnostics
