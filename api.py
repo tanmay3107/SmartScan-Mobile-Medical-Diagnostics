@@ -6,47 +6,68 @@ import io
 
 app = FastAPI()
 
-# 1. LOAD MODEL
+# 1. CONFIGURATION
+# These must match exactly what you used during training
 CLASSES = ['covid19', 'normal', 'pneumonia', 'tubercuosis']
+MODEL_PATH = "medical_resnet_4class.pth"
+
+# 2. LOAD MODEL (The "Brain")
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"🚀 Loading model onto {device}...")
 
-model = models.resnet50(pretrained=False)
-model.fc = torch.nn.Linear(model.fc.in_features, 4)
-# Load weights (Ensure the path is correct)
-model.load_state_dict(torch.load("medical_resnet_4class.pth", map_location=device))
-model.eval()
-model = model.to(device)
+try:
+    # Recreate the exact architecture
+    model = models.resnet50(pretrained=False)
+    num_ftrs = model.fc.in_features
+    model.fc = torch.nn.Linear(num_ftrs, len(CLASSES))
+    
+    # Load the weights you trained
+    model.load_state_dict(torch.load(MODEL_PATH, map_location=device))
+    model.eval()
+    model = model.to(device)
+    print("✅ Model loaded successfully!")
+except Exception as e:
+    print(f"❌ Error loading model: {e}")
+    print("Make sure 'medical_resnet_4class.pth' is in the same folder!")
 
-# 2. PRE-PROCESSING
+# 3. PRE-PROCESSING (Standardize images)
 transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 ])
 
+# 4. API ENDPOINTS
 @app.get("/")
 def home():
-    return {"message": "SmartScan Medical API is Running!"}
+    return {"message": "SmartScan Medical API is Running. Go to /docs to test."}
 
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
-    # Read Image
-    image_data = await file.read()
-    image = Image.open(io.BytesIO(image_data)).convert("RGB")
+    # A. Read the uploaded image
+    try:
+        image_data = await file.read()
+        image = Image.open(io.BytesIO(image_data)).convert("RGB")
+    except Exception:
+        return {"error": "Invalid image file"}
     
-    # Preprocess
+    # B. Preprocess
     input_tensor = transform(image).unsqueeze(0).to(device)
     
-    # Inference
+    # C. Inference
     with torch.no_grad():
         output = model(input_tensor)
         probs = torch.nn.functional.softmax(output, dim=1)
         score, index = torch.max(probs, 1)
         
+    # D. Return JSON
     return {
         "diagnosis": CLASSES[index.item()],
         "confidence": float(score.item()),
         "status": "success"
     }
 
-# To run: uvicorn api:app --reload
+if __name__ == "__main__":
+    import uvicorn
+    # Host 0.0.0.0 makes it accessible to your phone later
+    uvicorn.run(app, host="0.0.0.0", port=8000)
